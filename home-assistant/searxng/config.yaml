@@ -1,0 +1,10 @@
+name: SearXNG
+version: "1.0.0"
+slug: searxng
+description: Private search engine for the kitchen voice assistant (internal only)
+arch: [amd64]
+startup: services
+boot: auto
+init: false
+ports:
+  8080/tcp: null

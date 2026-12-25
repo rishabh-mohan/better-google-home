@@ -1,0 +1,868 @@
+{
+ "scripts": {
+  "kitchen_reminder": {
+   "alias": "Kitchen: reminders",
+   "icon": "mdi:bell-ring",
+   "mode": "queued",
+   "description": "Reminders that ring and are spoken on this kitchen display at a set time. Use it for every 'remind me' request; never use the calendar or a list for those. operation 'add' needs task, date and time (work them out from the current date and time; if the user gave no day or time, ask when). 'list' reads the reminders. 'cancel' removes the one matching task. Say the returned reply. If success is false nothing was saved.",
+   "fields": {
+    "operation": {
+     "required": true,
+     "selector": {
+      "select": {
+       "options": [
+        "add",
+        "list",
+        "cancel"
+       ]
+      }
+     }
+    },
+    "task": {
+     "selector": {
+      "text": {}
+     },
+     "description": "What to be reminded of, for example: call mom. For cancel: words from it, or 'all'."
+    },
+    "date": {
+     "selector": {
+      "text": {}
+     },
+     "description": "YYYY-MM-DD, for add"
+    },
+    "time": {
+     "selector": {
+      "text": {}
+     },
+     "description": "24-hour HH:MM, for add"
+    },
+    "repeat": {
+     "description": "Only if the user wants it again and again",
+     "selector": {
+      "select": {
+       "options": [
+        "daily",
+        "weekdays",
+        "weekly"
+       ]
+      }
+     }
+    }
+   },
+   "sequence": [
+    {
+     "variables": {
+      "what": "{{ task | default('',true) | trim }}",
+      "rep": "{{ repeat | default('',true) }}"
+     }
+    },
+    {
+     "choose": [
+      {
+       "conditions": "{{ operation=='add' }}",
+       "sequence": [
+        {
+         "variables": {
+          "due": "{{ as_datetime((date|default('',true)) ~ ' ' ~ (time|default('',true))[:5] ~ ':00', none) }}"
+         }
+        },
+        {
+         "if": "{{ due in [none,'None',''] or not what }}",
+         "then": [
+          {
+           "variables": {
+            "result": "{{ {'success':false,'reply':'When should I remind you?' if what else 'What should I remind you about?'} }}"
+           }
+          }
+         ],
+         "else": [
+          {
+           "if": "{{ as_datetime(due|string)|as_local <= now() }}",
+           "then": [
+            {
+             "variables": {
+              "result": "{{ {'success':false,'reply':'That time has already passed.'} }}"
+             }
+            }
+           ],
+           "else": [
+            {
+             "action": "todo.add_item",
+             "target": {
+              "entity_id": "todo.reminders"
+             },
+             "data": {
+              "item": "{{ what[0]|upper }}{{ what[1:] }}",
+              "due_datetime": "{{ due|string }}",
+              "description": "{{ 'repeat:'~rep if rep else 'once' }}"
+             }
+            },
+            {
+             "variables": {
+              "result": "{% macro at(d) %}{% set l=d|as_datetime|as_local %}{% set n=(l.date()-now().date()).days %}{{ '' if n==0 else 'tomorrow ' if n==1 else l.strftime('%A ') if 0<n<7 else l.strftime('%A, %B %-d ') }}at {{ l.strftime('%-I:%M %p')|replace(':00','') }}{% endmacro %}{{ {'success':true,'reply':'OK, I will remind you '~(({'daily':'every day ','weekdays':'every weekday ','weekly':'every '~(due|string|as_datetime).strftime('%A')~' '}[rep]~'at '~(due|string|as_datetime).strftime('%-I:%M %p')|replace(':00','')) if rep else at((due|string|as_datetime|as_local).isoformat())|trim)~'.'} }}"
+             }
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "conditions": "{{ operation=='list' }}",
+       "sequence": [
+        {
+         "action": "todo.get_items",
+         "target": {
+          "entity_id": "todo.reminders"
+         },
+         "data": {
+          "status": [
+           "needs_action"
+          ]
+         },
+         "response_variable": "l"
+        },
+        {
+         "variables": {
+          "result": "{% macro at(d) %}{% set l=d|as_datetime|as_local %}{% set n=(l.date()-now().date()).days %}{{ '' if n==0 else 'tomorrow ' if n==1 else l.strftime('%A ') if 0<n<7 else l.strftime('%A, %B %-d ') }}at {{ l.strftime('%-I:%M %p')|replace(':00','') }}{% endmacro %}{% set i=l['todo.reminders']['items']|selectattr('due','defined')|sort(attribute='due') %}{% set ns=namespace(o=[]) %}{% for r in i[:6] %}{% set ns.o=ns.o+[r.summary~', '~('every day ' if r.description|default('')=='repeat:daily' else 'every weekday ' if r.description|default('')=='repeat:weekdays' else 'weekly, next ' if r.description|default('')=='repeat:weekly' else '')~at(r.due)|trim] %}{% endfor %}{{ {'success':true,'reply':'You have no reminders.' if not i else 'You have '~i|length~' reminder'~('s' if i|length>1 else '')~': '~ns.o|join('; ')~('; and more' if i|length>6 else '')~'.'} }}"
+         }
+        }
+       ]
+      }
+     ],
+     "default": [
+      {
+       "action": "todo.get_items",
+       "target": {
+        "entity_id": "todo.reminders"
+       },
+       "data": {
+        "status": [
+         "needs_action"
+        ]
+       },
+       "response_variable": "l"
+      },
+      {
+       "variables": {
+        "hits": "{% set i=l['todo.reminders']['items'] %}{% set w=what|lower|regex_replace('^(to|about|for) ','')|regex_replace('[^a-z0-9 ]','.') %}{{ (i if w in ['all',''] else i|selectattr('summary','search','(?i)'~w)|list)|map(attribute='uid')|list }}",
+        "names": "{% set i=l['todo.reminders']['items'] %}{{ i|map(attribute='summary')|list }}"
+       }
+      },
+      {
+       "choose": [
+        {
+         "conditions": "{{ hits|length==0 }}",
+         "sequence": [
+          {
+           "variables": {
+            "result": "{{ {'success':false,'reply':'You have no reminders.' if not names else 'I could not find that reminder. You have: '~names|join('; ')~'.'} }}"
+           }
+          }
+         ]
+        },
+        {
+         "conditions": "{{ hits|length>1 and what|lower!='all' }}",
+         "sequence": [
+          {
+           "variables": {
+            "result": "{{ {'success':false,'reply':'Which one? You have: '~names|join('; ')~'.'} }}"
+           }
+          }
+         ]
+        }
+       ],
+       "default": [
+        {
+         "action": "todo.remove_item",
+         "target": {
+          "entity_id": "todo.reminders"
+         },
+         "data": {
+          "item": "{{ hits }}"
+         }
+        },
+        {
+         "variables": {
+          "result": "{{ {'success':true,'reply':'Reminder cancelled.' if hits|length==1 else 'All your reminders are cancelled.'} }}"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "stop": "done",
+     "response_variable": "result"
+    }
+   ]
+  },
+  "kitchen_news": {
+   "alias": "Kitchen: news headlines",
+   "icon": "mdi:newspaper",
+   "mode": "single",
+   "description": "Today's top news headlines from NPR, also shown on the screen. Use it when the user asks for the news or headlines in general. Say the returned text. For news about one particular topic use the web search instead.",
+   "fields": {},
+   "sequence": [
+    {
+     "action": "rest_command.news",
+     "response_variable": "n",
+     "continue_on_error": true
+    },
+    {
+     "variables": {
+      "h": "{{ n.content.headlines if n is defined and n.content is mapping and n.content.headlines is defined else [] }}"
+     }
+    },
+    {
+     "if": "{{ h|length>0 }}",
+     "then": [
+      {
+       "action": "esphome.kitchen_display_show_message",
+       "data": {
+        "title": "Top stories from NPR",
+        "body": "{% for x in h[:5] %}{{ x }}{{ '\n\n' if not loop.last }}{% endfor %}",
+        "tone": "",
+        "seconds": 60
+       },
+       "continue_on_error": true
+      }
+     ]
+    },
+    {
+     "variables": {
+      "result": "{{ {'text':'Here are the top stories from NPR. '~h[:4]|map('regex_replace','[.]$','')|join('. ')~'.'} if h|length>0 else {'text':'Sorry, I could not get the news right now.'} }}"
+     }
+    },
+    {
+     "stop": "done",
+     "response_variable": "result"
+    }
+   ]
+  },
+  "kitchen_newscast": {
+   "alias": "Kitchen: play the newscast",
+   "icon": "mdi:radio",
+   "mode": "restart",
+   "description": "Internal: plays url after the spoken reply.",
+   "fields": {
+    "url": {
+     "selector": {
+      "text": {}
+     }
+    }
+   },
+   "sequence": [
+    {
+     "delay": {
+      "seconds": 1
+     }
+    },
+    {
+     "wait_template": "{{ is_state('assist_satellite.kitchen_display_assist_satellite','idle') }}",
+     "timeout": 15,
+     "continue_on_timeout": true
+    },
+    {
+     "action": "media_player.play_media",
+     "target": {
+      "entity_id": "media_player.kitchen_display_speaker"
+     },
+     "data": {
+      "media_content_type": "music",
+      "media_content_id": "{{ url }}"
+     }
+    }
+   ]
+  },
+  "kitchen_brightness": {
+   "alias": "Kitchen: screen brightness",
+   "icon": "mdi:brightness-6",
+   "mode": "queued",
+   "description": "Sets the brightness of this display's own screen, 5 to 100 percent. Not for lights.",
+   "fields": {
+    "percent": {
+     "required": true,
+     "selector": {
+      "number": {
+       "min": 5,
+       "max": 100
+      }
+     }
+    }
+   },
+   "sequence": [
+    {
+     "action": "number.set_value",
+     "target": {
+      "entity_id": "number.kitchen_display_screen_brightness"
+     },
+     "data": {
+      "value": "{{ [5,[100,percent|int(70)]|min]|max }}"
+     }
+    },
+    {
+     "variables": {
+      "result": "{{ {'brightness':[5,[100,percent|int(70)]|min]|max} }}"
+     }
+    },
+    {
+     "stop": "done",
+     "response_variable": "result"
+    }
+   ]
+  },
+  "kitchen_morning": {
+   "alias": "Kitchen: daily briefing",
+   "icon": "mdi:weather-sunset-up",
+   "mode": "single",
+   "description": "The daily briefing: greeting, weather, calendar, reminders, to-dos and news. Use it when the user asks for their briefing or how their day looks. Say the returned text word for word.",
+   "fields": {},
+   "sequence": [
+    {
+     "action": "script.kitchen_weather",
+     "data": {
+      "question": "weather today"
+     },
+     "response_variable": "w",
+     "continue_on_error": true
+    },
+    {
+     "action": "script.kitchen_calendar_read",
+     "data": {
+      "when": "today"
+     },
+     "response_variable": "c",
+     "continue_on_error": true
+    },
+    {
+     "action": "todo.get_items",
+     "target": {
+      "entity_id": [
+       "todo.reminders",
+       "todo.to_do"
+      ]
+     },
+     "data": {
+      "status": [
+       "needs_action"
+      ]
+     },
+     "response_variable": "l",
+     "continue_on_error": true
+    },
+    {
+     "action": "rest_command.news",
+     "response_variable": "n",
+     "continue_on_error": true
+    },
+    {
+     "variables": {
+      "result": "{% set h=now().hour %}{% set t=now().date().isoformat() %}{% set r=(l['todo.reminders']['items'] if l is defined else [])|selectattr('due','defined')|selectattr('due','match',t)|map(attribute='summary')|list %}{% set d=(l['todo.to_do']['items'] if l is defined else [])|length %}{% set news=n.content.headlines if n is defined and n.content is mapping and n.content.headlines is defined else [] %}{% set p=['Good '~('morning' if h<12 else 'afternoon' if h<17 else 'evening')~'. It is '~now().strftime('%A, %B %-d')~'.'] %}{% set p=p+([w.answer] if w is defined and w.answer is defined else []) %}{% set p=p+([c.text] if c is defined and c.text is defined else []) %}{% set p=p+(['Reminders today: '~r|join('; ')~'.'] if r else []) %}{% set p=p+(['You have '~d~' thing'~('s' if d>1 else '')~' on your to-do list.'] if d else []) %}{% set p=p+(['In the news: '~news[:3]|map('regex_replace','[.]$','')|join('. ')~'.'] if news else []) %}{{ {'text':p|join(' ')} }}"
+     }
+    },
+    {
+     "stop": "done",
+     "response_variable": "result"
+    }
+   ]
+  }
+ },
+ "automations": {
+  "kitchen_reminder_voice": {
+   "id": "kitchen_reminder_voice",
+   "alias": "Kitchen: reminders by voice",
+   "triggers": [
+    {
+     "trigger": "conversation",
+     "id": "add",
+     "command": [
+      "remind me {what}",
+      "(set|add|create|make) [me] [a|an] [new] reminder {what}"
+     ]
+    },
+    {
+     "trigger": "conversation",
+     "id": "list",
+     "command": [
+      "(what are|what're|list|read|show|tell) [me] (my|the|our) reminders [for today]",
+      "(what|which) reminders do I have [today]",
+      "do I have any reminders [today]"
+     ]
+    },
+    {
+     "trigger": "conversation",
+     "id": "cancel",
+     "command": [
+      "(cancel|delete|remove|clear) [all] [of] [my|the] (reminder|reminders)",
+      "(cancel|delete|remove) (my|the) reminder (to|about|for) {what}",
+      "(cancel|delete|remove) (my|the) {what} reminder"
+     ]
+    }
+   ],
+   "actions": [
+    {
+     "choose": [
+      {
+       "conditions": [
+        {
+         "condition": "trigger",
+         "id": "list"
+        }
+       ],
+       "sequence": [
+        {
+         "action": "script.kitchen_reminder",
+         "data": {
+          "operation": "list"
+         },
+         "response_variable": "r"
+        },
+        {
+         "set_conversation_response": "{{ r.reply }}"
+        }
+       ]
+      },
+      {
+       "conditions": [
+        {
+         "condition": "trigger",
+         "id": "cancel"
+        }
+       ],
+       "sequence": [
+        {
+         "action": "script.kitchen_reminder",
+         "data": {
+          "operation": "cancel",
+          "task": "{% set s=trigger.sentence|lower|regex_replace('[.!?]+$','') %}{{ 'all' if s is search('^(cancel|delete|remove|clear) all|reminders$') else (trigger.slots.what|default('',true)) if trigger.slots is defined else '' }}"
+         },
+         "response_variable": "r"
+        },
+        {
+         "set_conversation_response": "{{ r.reply }}"
+        }
+       ]
+      }
+     ],
+     "default": [
+      {
+       "action": "rest_command.remind_parse",
+       "data": {
+        "sentence": "{{ trigger.sentence }}"
+       },
+       "response_variable": "p",
+       "continue_on_error": true
+      },
+      {
+       "variables": {
+        "g": "{{ p.content if p is defined and p.content is mapping else {'error':'down'} }}"
+       }
+      },
+      {
+       "if": "{{ g.due is defined }}",
+       "then": [
+        {
+         "action": "script.kitchen_reminder",
+         "data": {
+          "operation": "add",
+          "task": "{{ g.task }}",
+          "date": "{{ g.due[:10] }}",
+          "time": "{{ g.due[11:16] }}",
+          "repeat": "{{ g.repeat }}"
+         },
+         "response_variable": "r"
+        },
+        {
+         "set_conversation_response": "{{ 'OK, I will remind you '~g.say~': '~g.task~'.' if r.success else r.reply }}"
+        }
+       ],
+       "else": [
+        {
+         "set_conversation_response": "{{ {'when':'When should I remind you? Say it again with a time, like: remind me to call mom at 5 PM.','what':'What should I remind you about? Say it again with the task and the time.','past':'That time has already passed.'}.get(g.error,'Sorry, reminders are not working right now.') }}"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "mode": "single",
+   "max_exceeded": "silent"
+  },
+  "kitchen_reminder_ring": {
+   "id": "kitchen_reminder_ring",
+   "alias": "Kitchen: ring due reminders",
+   "description": "Every minute: says, shows and rings each reminder that is due, then checks it off or moves it to its next day.",
+   "triggers": [
+    {
+     "trigger": "time_pattern",
+     "minutes": "*"
+    }
+   ],
+   "conditions": [
+    {
+     "condition": "template",
+     "value_template": "{{ states('todo.reminders')|int(0)>0 and states('assist_satellite.kitchen_display_assist_satellite') not in ['unavailable','unknown'] }}"
+    }
+   ],
+   "actions": [
+    {
+     "action": "todo.get_items",
+     "target": {
+      "entity_id": "todo.reminders"
+     },
+     "data": {
+      "status": [
+       "needs_action"
+      ]
+     },
+     "response_variable": "l"
+    },
+    {
+     "variables": {
+      "ready": "{% set ns=namespace(o=[]) %}{% for r in l['todo.reminders']['items'] if r.due is defined and 'T' in r.due and r.due|as_datetime|as_local<=now() %}{% set ns.o=ns.o+[{'uid':r.uid,'t':r.summary,'due':r.due,'rep':r.description|default('')}] %}{% endfor %}{{ ns.o }}"
+     }
+    },
+    {
+     "condition": "template",
+     "value_template": "{{ ready|length>0 }}"
+    },
+    {
+     "repeat": {
+      "for_each": "{{ ready }}",
+      "sequence": [
+       {
+        "if": "{{ repeat.item.rep is match('repeat:') }}",
+        "then": [
+         {
+          "action": "todo.update_item",
+          "target": {
+           "entity_id": "todo.reminders"
+          },
+          "data": {
+           "item": "{{ repeat.item.uid }}",
+           "due_datetime": "{% set k=repeat.item.rep[7:] %}{% set d=(repeat.item.due|as_datetime|as_local).replace(tzinfo=none) %}{% set today=now().replace(tzinfo=none) %}{% set ns=namespace(d=none) %}{% for n in range(1,400) if ns.d is none %}{% set x=d+timedelta(days=n) %}{% if x>today and (k=='daily' or (k=='weekdays' and x.weekday()<5) or (k=='weekly' and n%7==0)) %}{% set ns.d=x %}{% endif %}{% endfor %}{{ ns.d.strftime('%Y-%m-%d %H:%M:%S') }}"
+          }
+         }
+        ],
+        "else": [
+         {
+          "action": "todo.update_item",
+          "target": {
+           "entity_id": "todo.reminders"
+          },
+          "data": {
+           "item": "{{ repeat.item.uid }}",
+           "status": "completed"
+          }
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "action": "assist_satellite.announce",
+     "target": {
+      "entity_id": "assist_satellite.kitchen_display_assist_satellite"
+     },
+     "data": {
+      "message": "Reminder: {{ ready|map(attribute='t')|join('. And: ') }}."
+     },
+     "continue_on_error": true
+    },
+    {
+     "action": "esphome.kitchen_display_remind",
+     "data": {
+      "title": "Reminder",
+      "body": "{{ ready|map(attribute='t')|join('\n') }}"
+     },
+     "continue_on_error": true
+    }
+   ],
+   "mode": "single",
+   "max_exceeded": "silent"
+  },
+  "kitchen_news_voice": {
+   "id": "kitchen_news_voice",
+   "alias": "Kitchen: news by voice",
+   "triggers": [
+    {
+     "trigger": "conversation",
+     "id": "read",
+     "command": [
+      "(what's|whats|what is) [in|on] the [latest|top] (news|headlines) [today|right now|this morning]",
+      "(what are|what're) the [latest|top|news] headlines [today]",
+      "(tell|give|read|show) [me] [the|today's] [latest|top] (news|headlines) [today]",
+      "any news [today]",
+      "(what's|whats|what is) (going on|happening) in the world [today]"
+     ]
+    },
+    {
+     "trigger": "conversation",
+     "id": "play",
+     "command": [
+      "(play|listen to|put on|turn on) [me] [the|today's] [latest] [npr] news [briefing]",
+      "play npr"
+     ]
+    }
+   ],
+   "actions": [
+    {
+     "if": [
+      {
+       "condition": "trigger",
+       "id": "play"
+      }
+     ],
+     "then": [
+      {
+       "action": "rest_command.news",
+       "response_variable": "n",
+       "continue_on_error": true
+      },
+      {
+       "variables": {
+        "u": "{{ n.content.audio if n is defined and n.content is mapping and n.content.audio is defined and n.content.audio else '' }}"
+       }
+      },
+      {
+       "if": "{{ u|string|length>0 }}",
+       "then": [
+        {
+         "set_conversation_response": "Here's the latest from NPR."
+        },
+        {
+         "action": "script.turn_on",
+         "target": {
+          "entity_id": "script.kitchen_newscast"
+         },
+         "data": {
+          "variables": {
+           "url": "{{ u }}"
+          }
+         }
+        }
+       ],
+       "else": [
+        {
+         "set_conversation_response": "Sorry, I could not get the news right now."
+        }
+       ]
+      }
+     ],
+     "else": [
+      {
+       "action": "script.kitchen_news",
+       "response_variable": "r"
+      },
+      {
+       "set_conversation_response": "{{ r.text }}"
+      }
+     ]
+    }
+   ],
+   "mode": "single",
+   "max_exceeded": "silent"
+  },
+  "kitchen_morning_voice": {
+   "id": "kitchen_morning_voice",
+   "alias": "Kitchen: good morning",
+   "triggers": [
+    {
+     "trigger": "conversation",
+     "id": "go",
+     "command": [
+      "good morning [google]",
+      "(start|tell me about) my day",
+      "(what's|whats|what is) my day [look|looking] [like] [today]",
+      "(how's|hows|how is|how does) my day (look|looking) [like] [today]",
+      "(give|read|tell) me my [daily|morning] briefing"
+     ]
+    }
+   ],
+   "actions": [
+    {
+     "action": "script.kitchen_morning",
+     "response_variable": "r"
+    },
+    {
+     "set_conversation_response": "{{ r.text }}"
+    }
+   ],
+   "mode": "single",
+   "max_exceeded": "silent"
+  },
+  "kitchen_brightness_voice": {
+   "id": "kitchen_brightness_voice",
+   "alias": "Kitchen: screen brightness by voice",
+   "triggers": [
+    {
+     "trigger": "conversation",
+     "id": "set",
+     "command": [
+      "(set|turn|change|put) [the|your] [screen|display] brightness [up|down] [to|at] {level}",
+      "(set|turn|change) [the|your] (screen|display) [brightness] to {level}",
+      "brightness {level}"
+     ]
+    },
+    {
+     "trigger": "conversation",
+     "id": "up",
+     "command": [
+      "(turn up|increase|raise) [the|your] [screen|display] brightness",
+      "turn [the|your] [screen|display] brightness up",
+      "(make|turn) [the|your] (screen|display) brighter",
+      "brighten [the|your] (screen|display)",
+      "[make it] brighter"
+     ]
+    },
+    {
+     "trigger": "conversation",
+     "id": "down",
+     "command": [
+      "(turn down|decrease|lower|reduce) [the|your] [screen|display] brightness",
+      "turn [the|your] [screen|display] brightness down",
+      "(make|turn) [the|your] (screen|display) (dimmer|darker)",
+      "dim [the|your] (screen|display)",
+      "[make it] (dimmer|darker)"
+     ]
+    }
+   ],
+   "actions": [
+    {
+     "variables": {
+      "now_at": "{{ states('number.kitchen_display_screen_brightness')|int(70) }}",
+      "v": "{% set s=trigger.sentence|lower %}{% set w={'max':100,'full':100,'highest':100,'half':50,'minimum':5,'lowest':5,'low':20,'high':90,'medium':50,'ninety':90,'eighty':80,'seventy':70,'sixty':60,'fifty':50,'forty':40,'thirty':30,'twenty':20,'ten':10} %}{% set d=s|regex_findall('[0-9]+') %}{% if trigger.id=='up' %}{{ states('number.kitchen_display_screen_brightness')|int(70)+20 }}{% elif trigger.id=='down' %}{{ states('number.kitchen_display_screen_brightness')|int(70)-20 }}{% elif d %}{{ d[0] }}{% else %}{% set m=w|dictsort|selectattr('0','in',s)|sort(attribute='0',reverse=true)|list %}{{ (m|sort(attribute='0.length',reverse=true)|first)[1] if m else -1 }}{% endif %}"
+     }
+    },
+    {
+     "if": "{{ trigger.id=='set' and v|int(-1)<0 }}",
+     "then": [
+      {
+       "set_conversation_response": "Say a number from 5 to 100 percent."
+      }
+     ],
+     "else": [
+      {
+       "action": "script.kitchen_brightness",
+       "data": {
+        "percent": "{{ v|int }}"
+       },
+       "response_variable": "r"
+      },
+      {
+       "set_conversation_response": "Brightness {{ r.brightness }} percent."
+      }
+     ]
+    }
+   ],
+   "mode": "single",
+   "max_exceeded": "silent"
+  },
+  "kitchen_stop_voice": {
+   "id": "kitchen_stop_voice",
+   "alias": "Kitchen: stop by voice",
+   "triggers": [
+    {
+     "trigger": "conversation",
+     "command": [
+      "stop",
+      "stop it",
+      "be quiet",
+      "stop [the] ringing",
+      "(stop|silence|dismiss|turn off) [the|my] (timer|timers) [alarm]",
+      "got it",
+      "(stop|dismiss) [the|my] reminder",
+      "okay stop"
+     ]
+    }
+   ],
+   "conditions": [],
+   "actions": [
+    {
+     "action": "esphome.kitchen_display_timer_stop",
+     "response_variable": "t",
+     "continue_on_error": true
+    },
+    {
+     "if": "{{ t is defined and 'Timer stopped' in (t|string) }}",
+     "then": [
+      {
+       "set_conversation_response": "Timer stopped"
+      }
+     ],
+     "else": [
+      {
+       "if": "{{ 'timer' in trigger.sentence|lower }}",
+       "then": [
+        {
+         "action": "timer_list.get_timers",
+         "target": {
+          "entity_id": "timer_list.kitchen_display_timers"
+         },
+         "data": {
+          "status": [
+           "active",
+           "paused"
+          ]
+         },
+         "response_variable": "l"
+        },
+        {
+         "variables": {
+          "ids": "{{ l['timer_list.kitchen_display_timers'].timers|map(attribute='timer_id')|list }}"
+         }
+        },
+        {
+         "if": "{{ ids|length==1 }}",
+         "then": [
+          {
+           "action": "timer_list.cancel_timer",
+           "target": {
+            "entity_id": "timer_list.kitchen_display_timers"
+           },
+           "data": {
+            "timer_id": "{{ ids[0] }}"
+           }
+          },
+          {
+           "set_conversation_response": "Timer cancelled"
+          }
+         ],
+         "else": [
+          {
+           "set_conversation_response": "{{ 'No timers are running.' if not ids else 'You have '~ids|length~' timers. Say which one to cancel, or cancel all timers.' }}"
+          }
+         ]
+        }
+       ],
+       "else": [
+        {
+         "action": "esphome.kitchen_display_clear_message",
+         "continue_on_error": true
+        },
+        {
+         "action": "esphome.kitchen_display_alarm_stop",
+         "continue_on_error": true
+        },
+        {
+         "action": "media_player.media_stop",
+         "target": {
+          "entity_id": "media_player.kitchen_display_speaker"
+         },
+         "continue_on_error": true
+        },
+        {
+         "set_conversation_response": "Stopped"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "mode": "single"
+  }
+ }
+}

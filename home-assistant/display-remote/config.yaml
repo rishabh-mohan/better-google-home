@@ -1,0 +1,17 @@
+name: Display Remote
+version: "1.3.0"
+slug: display_remote
+description: Voice helpers for the kitchen display - YouTube results, YouTube Music, news, reminders, Google ambient photos
+arch: [amd64]
+startup: services
+boot: auto
+init: false
+options:
+  display_host: 192.0.2.10
+  display_password: ""
+schema:
+  display_host: str
+  display_password: password
+ports:
+  8098/tcp: 8098
+  8099/tcp: null

@@ -1,0 +1,401 @@
+{
+ "script.kitchen_recipes": {
+  "alias": "Kitchen: recipes",
+  "mode": "queued",
+  "icon": "mdi:chef-hat",
+  "description": "The user's own recipes (cookbook) on the kitchen display. operation: 'show' opens one, 'find' lists matches, 'newest' opens the latest, 'cook' starts step-by-step cooking, and while cooking 'next', 'previous', 'repeat', 'amount' (with ingredient) and 'timer'. 'discover' shows NEW recipes from the web for a dish on the screen so the user can look and save the ones they like (use it whenever they want to look up, search for or browse new recipes). 'save' picks one recipe online by dish name without showing choices, adds it to the cookbook and opens it. 'add' saves the user's OWN recipe: give recipe (its name), ingredients and steps exactly as they said them; if they have not given ingredients or steps yet, ask for them first and never invent any. 'undo' removes the recipe added last. Say the returned reply; if success is false, nothing was saved or changed, so say it failed. To open the whole recipes app use the open app script.",
+  "fields": {
+   "operation": {
+    "required": true,
+    "selector": {
+     "select": {
+      "options": [
+       "show",
+       "find",
+       "discover",
+       "cook",
+       "next",
+       "previous",
+       "repeat",
+       "amount",
+       "timer",
+       "newest",
+       "save",
+       "add",
+       "undo"
+      ]
+     }
+    }
+   },
+   "recipe": {
+    "description": "Dish name, for show, find, cook, discover and save",
+    "selector": {
+     "text": {}
+    }
+   },
+   "ingredient": {
+    "description": "For amount",
+    "selector": {
+     "text": {}
+    }
+   },
+   "ingredients": {
+    "description": "For add only: every ingredient with its amount, separated by semicolons",
+    "selector": {
+     "text": {}
+    }
+   },
+   "steps": {
+    "description": "For add only: every step in order, separated by semicolons",
+    "selector": {
+     "text": {}
+    }
+   }
+  },
+  "sequence": [
+   {
+    "variables": {
+     "op": "{{ operation }}",
+     "dish": "{{ recipe | default('') | regex_replace('(?i)(^| )past (the|a|of)(?= |$)',' pasta') | trim }}",
+     "note": ""
+    }
+   },
+   {
+    "if": "{{ op in ['save','add','undo','newest'] }}",
+    "then": [
+     {
+      "action": "shell_command.kitchen_recipes",
+      "data": {
+       "what": "{{ op }}",
+       "arg": "{{ 'json:' ~ ({'name':dish,'ingredients':ingredients | default(''),'steps':steps | default('')} | to_json) if op == 'add' else dish }}"
+      },
+      "response_variable": "raw"
+     },
+     {
+      "variables": {
+       "got": "{{ raw.stdout | from_json(default={'error':'the cookbook did not answer'}) }}"
+      }
+     },
+     {
+      "if": "{{ got.error is defined }}",
+      "then": [
+       {
+        "variables": {
+         "result": "{{ {'success':false,'error':got.error,'reply':'Sorry, that did not work: ' ~ got.error ~ '.'} }}"
+        }
+       },
+       {
+        "stop": "no",
+        "response_variable": "result"
+       }
+      ]
+     },
+     {
+      "if": "{{ op == 'undo' }}",
+      "then": [
+       {
+        "variables": {
+         "result": "{{ {'reply':'Removed ' ~ got.name ~ ' from your cookbook.'} }}"
+        }
+       },
+       {
+        "action": "button.press",
+        "target": {
+         "entity_id": "button.kitchen_display_screen_sleep"
+        }
+       },
+       {
+        "action": "script.turn_on",
+        "target": {
+         "entity_id": "script.kitchen_open_app"
+        },
+        "data": {
+         "variables": {
+          "app": "recipes"
+         }
+        }
+       },
+       {
+        "stop": "ok",
+        "response_variable": "result"
+       }
+      ]
+     },
+     {
+      "variables": {
+       "dish": "{{ got.name }}",
+       "note": "{{ {'save':'Saved ' ~ got.name ~ (' from ' ~ got.source if got.source is defined else '') ~ '.','add':'Added ' ~ got.name ~ ' to your cookbook.','newest':'Your newest recipe is ' ~ got.name ~ '.'}[op] }}",
+       "op": "show"
+      }
+     }
+    ]
+   },
+   {
+    "if": "{{ op in ['show','find','cook','discover'] }}",
+    "then": [
+     {
+      "if": "{{ states('media_player.kitchen_display_speaker') in ['playing','paused','buffering'] }}",
+      "then": [
+       {
+        "if": "{{ is_state('input_boolean.kitchen_music_playing','off') }}",
+        "then": [
+         {
+          "action": "media_player.media_stop",
+          "target": {
+           "entity_id": "media_player.kitchen_display_speaker"
+          }
+         }
+        ]
+       },
+       {
+        "delay": {
+         "milliseconds": 300
+        }
+       }
+      ]
+     },
+     {
+      "action": "button.press",
+      "target": {
+       "entity_id": "button.kitchen_display_screen_sleep"
+      }
+     },
+     {
+      "action": "esphome.kitchen_display_open_app",
+      "data": {
+       "app": "recipes"
+      }
+     },
+     {
+      "delay": {
+       "milliseconds": 400
+      }
+     }
+    ]
+   },
+   {
+    "action": "esphome.kitchen_display_recipes",
+    "data": {
+     "operation": "{{ op }}",
+     "recipe": "{{ dish }}",
+     "ingredient": "{{ ingredient | default('') }}"
+    },
+    "response_variable": "r"
+   },
+   {
+    "if": "{{ op == 'find' }}",
+    "then": [
+     {
+      "action": "input_boolean.turn_on",
+      "target": {
+       "entity_id": "input_boolean.kitchen_recipe_filter"
+      }
+     }
+    ]
+   },
+   {
+    "variables": {
+     "result": "{{ {'reply': note or r.reply | default('Done')} }}"
+    }
+   },
+   {
+    "stop": "done",
+    "response_variable": "result"
+   }
+  ]
+ },
+ "kitchen_recipes_voice": {
+  "id": "kitchen_recipes_voice",
+  "alias": "Kitchen: recipes by voice",
+  "triggers": [
+   {
+    "trigger": "conversation",
+    "id": "show",
+    "command": [
+     "(open|show|show me|pull up|bring up|find|find me|get) [me] [up] (my|the|a|our) recipe for {recipe}",
+     "(open|show|show me|pull up|bring up|find|find me|get) [me] [up] (my|the|our) {recipe} recipe"
+    ]
+   },
+   {
+    "trigger": "conversation",
+    "id": "find",
+    "command": [
+     "(open|show|show me|pull up|bring up|find|find me|get) [me] [up] [my|the|our] [some] recipes (for|with|using|that use|that have|made with) {recipe}",
+     "(open|show|show me|pull up|bring up|find|find me|get) [me] [up] (my|our) {recipe} recipes"
+    ]
+   },
+   {
+    "trigger": "conversation",
+    "id": "cook",
+    "command": [
+     "(let's|lets) (cook|make) [my|the|some] {recipe}",
+     "start cooking [my|the] {recipe}",
+     "cook my {recipe} [recipe]"
+    ]
+   },
+   {
+    "trigger": "conversation",
+    "id": "next",
+    "command": [
+     "[go to] [the] next step",
+     "(what's|whats|what is) [the] next step"
+    ]
+   },
+   {
+    "trigger": "conversation",
+    "id": "previous",
+    "command": [
+     "[go to] [the] (previous|last) step",
+     "go back a step"
+    ]
+   },
+   {
+    "trigger": "conversation",
+    "id": "repeat",
+    "command": [
+     "(repeat|read) [the|that|this] [current] step"
+    ]
+   },
+   {
+    "trigger": "conversation",
+    "id": "amount",
+    "command": [
+     "how (much|many) {ingredient} do i need"
+    ]
+   },
+   {
+    "trigger": "conversation",
+    "id": "timer",
+    "command": [
+     "start [the|a] step timer"
+    ]
+   },
+   {
+    "trigger": "conversation",
+    "id": "save",
+    "command": [
+     "(save|add|import|download) [me] [a|the] [new] recipe for {recipe}",
+     "(save|add|import|download) [me] (a|an|the) [new] {recipe} recipe",
+     "(add|save) {recipe} to my (cookbook|cook book|recipes)"
+    ]
+   },
+   {
+    "trigger": "conversation",
+    "id": "undo",
+    "command": [
+     "(remove|delete|undo|get rid of) (that|this|the last|the new) recipe"
+    ]
+   },
+   {
+    "trigger": "conversation",
+    "id": "newest",
+    "command": [
+     "(open|show|show me|pull up) [me] (my|the) (new|newest|latest|last|most recent) recipe"
+    ]
+   },
+   {
+    "trigger": "conversation",
+    "id": "discover",
+    "command": [
+     "(find|get|show|browse|search for|look for) [me] [some|a] new recipes (for|with|using) {recipe}",
+     "(find|get|show|browse|search for|look for) [me] [some|a] new {recipe} recipes",
+     "(find|get|show|look for|search for) [me] a new recipe for {recipe}",
+     "(find|get|show|look for|search for) [me] a new {recipe} recipe",
+     "look online for [some|a|new] (recipe|recipes) for {recipe}",
+     "look online for [some|a|new] {recipe} (recipe|recipes)",
+     "(find|get|show|browse) [me] [some] recipes online for {recipe}"
+    ]
+   }
+  ],
+  "actions": [
+   {
+    "variables": {
+     "dish": "{{ trigger.slots.recipe | default('') | regex_replace('(?i)(^| )past (the|a|of)(?= |$)',' pasta') | trim | regex_replace('^(my|the|a|some) ','') | regex_replace(' recipes?$','') | regex_replace(' in (them|it)$','') }}",
+     "ing": "{{ trigger.slots.ingredient | default('') }}"
+    }
+   },
+   {
+    "action": "script.kitchen_recipes",
+    "data": {
+     "operation": "{{ 'newest' if trigger.id == 'show' and dish in ['new','newest','latest','last','most recent'] else trigger.id }}",
+     "recipe": "{{ dish }}",
+     "ingredient": "{{ ing }}"
+    },
+    "response_variable": "r"
+   },
+   {
+    "if": "{{ trigger.id == 'amount' and r.reply.startswith('No recipe is open') }}",
+    "then": [
+     {
+      "action": "conversation.process",
+      "data": {
+       "agent_id": "conversation.google_ai_conversation",
+       "text": "{{ trigger.sentence }}"
+      },
+      "response_variable": "g"
+     },
+     {
+      "set_conversation_response": "{{ g.response.speech.plain.speech }}"
+     }
+    ],
+    "else": [
+     {
+      "set_conversation_response": "{{ (dish ~ \" isn't in your cookbook yet. Say, save a recipe for \" ~ dish ~ \", and I'll find one.\") if r.reply.startswith('No recipes match') else 'This step has no timer of its own. Say, set a timer, and how long.' if r.reply.startswith('This step has no timer') else r.reply }}"
+     }
+    ]
+   }
+  ],
+  "mode": "queued"
+ },
+ "kitchen_look_up_voice": {
+  "id": "kitchen_look_up_voice",
+  "alias": "Kitchen: look up by voice",
+  "triggers": [
+   {
+    "trigger": "conversation",
+    "command": [
+     "(look up|google|web search) {query}",
+     "search (the web|the internet|google|online) for {query}",
+     "show me [the] (web|search) results for {query}"
+    ]
+   }
+  ],
+  "actions": [
+   {
+    "variables": {
+     "asked": "{{ trigger.slots.query | default('') }}",
+     "dish": "{{ trigger.slots.query | default('') | regex_replace('(?i)(^| )past (the|a|of)(?= |$)',' pasta') | regex_replace('(?i)(?<![a-z])(new|some|a|an|the|online|best|good)(?![a-z])(?=.*recipe)','') | regex_replace('(?i)(?<![a-z])recipes?(?![a-z])( (for|with|using|online)(?![a-z]))*','') | regex_replace(' +',' ') | trim }}"
+    }
+   },
+   {
+    "if": "{{ asked | regex_search('(?i)(^| )recipes?( |$)') }}",
+    "then": [
+     {
+      "action": "script.kitchen_recipes",
+      "data": {
+       "operation": "discover",
+       "recipe": "{{ dish }}"
+      },
+      "response_variable": "r"
+     },
+     {
+      "set_conversation_response": "{{ r.reply }}"
+     }
+    ],
+    "else": [
+     {
+      "action": "script.kitchen_look_up",
+      "data": {
+       "query": "{{ trigger.slots.query | regex_replace('(?i)(^| )past (the|a|of)(?= |$)',' pasta') | trim }}"
+      },
+      "response_variable": "r"
+     },
+     {
+      "set_conversation_response": "{{ r.text[:320] if r.text is defined else 'Sorry, the web search found nothing.' }}"
+     }
+    ]
+   }
+  ],
+  "mode": "restart"
+ }
+}

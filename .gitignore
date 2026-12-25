@@ -1,0 +1,11 @@
+__pycache__/
+*.log
+.ha-token
+.mealie-token*
+.kitchen_*
+lanovod*
+voice/
+payload/
+*.onnx
+*.bin
+*.vhdx

@@ -1,0 +1,451 @@
+diff --git a/internal/component/all/all.go b/internal/component/all/all.go
+index 7efce6f..46ffb79 100644
+--- a/internal/component/all/all.go
++++ b/internal/component/all/all.go
+@@ -7,6 +7,7 @@ import (
+ 	_ "github.com/ygelfand/LANovo/internal/feature/activity"
+ 	_ "github.com/ygelfand/LANovo/internal/feature/airplay"
+ 	_ "github.com/ygelfand/LANovo/internal/feature/alarm"
++	_ "github.com/ygelfand/LANovo/internal/feature/alone"
+ 	_ "github.com/ygelfand/LANovo/internal/feature/api"
+ 	_ "github.com/ygelfand/LANovo/internal/feature/arbitration"
+ 	_ "github.com/ygelfand/LANovo/internal/feature/assistant"
+diff --git a/internal/feature/actions/actions.go b/internal/feature/actions/actions.go
+index 370252e..32f4fa3 100644
+--- a/internal/feature/actions/actions.go
++++ b/internal/feature/actions/actions.go
+@@ -26,6 +26,8 @@ import (
+ 	"github.com/ygelfand/LANovo/internal/feature/media"
+ 	"github.com/ygelfand/LANovo/internal/feature/recipes"
+ 	"github.com/ygelfand/LANovo/internal/feature/states"
++	"github.com/ygelfand/LANovo/internal/feature/stopwatch"
++	"github.com/ygelfand/LANovo/internal/feature/timer"
+ 	"github.com/ygelfand/LANovo/internal/feature/tv"
+ )
+ 
+@@ -42,6 +44,17 @@ var get = sync.OnceValue(func() *Actions {
+ 	a.reg.Add(tv.Get().VoiceAction(tvService(schema.TVYouTube), xtream.Ending))
+ 	a.reg.Add(iptv.Get().VoiceAction(tvService(schema.TVIPTV), yttv.Ending))
+ 	a.reg.Add(recipes.Get().VoiceAction())
++	a.reg.Add(stopwatch.Get().VoiceAction())
++	a.reg.Add(shared.Action{
++		Name:  "timer_stop",
++		Title: "Stop a ringing timer",
++		Run: func(esphome.Call) (string, error) {
++			if timer.Get().Stop() {
++				return "Timer stopped", nil
++			}
++			return "", nil
++		},
++	})
+ 	for _, action := range call.Get().ControlActions() {
+ 		a.reg.Add(action)
+ 	}
+diff --git a/internal/feature/alone/alone.go b/internal/feature/alone/alone.go
+new file mode 100644
+index 0000000..e119522
+--- /dev/null
++++ b/internal/feature/alone/alone.go
+@@ -0,0 +1,121 @@
++// Package alone answers voice requests on this device while Home Assistant is gone.
++package alone
++
++import (
++	"log/slog"
++	"strings"
++	"sync"
++
++	"github.com/ygelfand/libcountertop/pkg/actions"
++	"github.com/ygelfand/libcountertop/pkg/assistant/alone"
++	"github.com/ygelfand/libcountertop/pkg/inference/asr"
++	"github.com/ygelfand/libcountertop/pkg/inference/tts"
++	"github.com/ygelfand/libcountertop/pkg/media/mealie"
++	sharedcomponent "github.com/ygelfand/libcountertop/pkg/runtime/component"
++
++	esphome "github.com/ygelfand/go-esphome-device"
++
++	"github.com/ygelfand/LANovo/internal/component"
++	"github.com/ygelfand/LANovo/internal/config"
++	"github.com/ygelfand/LANovo/internal/feature/alarm"
++	"github.com/ygelfand/LANovo/internal/feature/apps"
++	"github.com/ygelfand/LANovo/internal/feature/calendar"
++	"github.com/ygelfand/LANovo/internal/feature/commands"
++	"github.com/ygelfand/LANovo/internal/feature/homeassistant"
++	"github.com/ygelfand/LANovo/internal/feature/media"
++	"github.com/ygelfand/LANovo/internal/feature/recipes"
++	"github.com/ygelfand/LANovo/internal/feature/stopwatch"
++	"github.com/ygelfand/LANovo/internal/feature/timer"
++	"github.com/ygelfand/LANovo/internal/feature/todo"
++	"github.com/ygelfand/LANovo/internal/feature/volume"
++	"github.com/ygelfand/LANovo/internal/feature/weather"
++	"github.com/ygelfand/LANovo/internal/layout"
++)
++
++const (
++	voiceDir    = layout.StateDir + "/voice"
++	geminiKey   = layout.StateDir + "/gemini.key"
++	geminiModel = "gemini-3.5-flash-lite"
++)
++
++func init() {
++	component.Register(sharedcomponent.Device, Get, sharedcomponent.Order(42))
++}
++
++type loudness struct{}
++
++func (loudness) Level() int    { return volume.Get().Level(config.StreamMain) }
++func (loudness) Set(level int) { volume.Get().Set(config.StreamMain, level) }
++func (loudness) Mute(on bool)  { volume.Get().Mute(config.StreamMain, on) }
++
++var get = sync.OnceValue(func() *alone.Brain {
++	reg := &actions.Registry{}
++	reg.Add(stopwatch.Get().VoiceAction())
++	reg.Add(recipes.Get().VoiceAction())
++	alarms := alarm.Get().VoiceAction()
++
++	b := alone.New(alone.Options{
++		Voice: &tts.Voice{Dir: voiceDir},
++		Ask:   &alone.Gemini{KeyPath: geminiKey, Model: geminiModel},
++		Skills: &alone.Skills{
++			Timers:   timer.Get(),
++			Lists:    todo.Get(),
++			Calendar: calendar.Get(),
++			Weather:  weather.Get(),
++			Volume:   loudness{},
++			Alarm: func(args map[string]string) (string, error) {
++				with := make(map[string]any, len(args))
++				for k, v := range args {
++					with[k] = v
++				}
++				call, err := esphome.NewCall(with)
++				if err != nil {
++					return "", err
++				}
++				return alarms.Run(call)
++			},
++			Native: func(text string) (func() (string, error), bool) {
++				return reg.Hear(strings.Replace(text, "find a recipe", "find recipe", 1), native(text)...)
++			},
++			Open: func(app string) error { return apps.Get().OpenNamed(app) },
++			Stop: stop,
++		},
++		Listening: func() bool { return commands.Get().Engine().Up() },
++		Home:      func() bool { return homeassistant.Get().Connected() },
++		Gone: func() {
++			commands.Get().Start()
++			weather.Get().Now()
++		},
++		Back: func() { commands.Get().Apply() },
++	})
++	engine := commands.Get().Engine()
++	engine.Final.Listen(func(t asr.Transcript) { b.Heard(t.Text, t.Audio, t.Took) })
++	engine.Partial.Listen(b.Hearing)
++	return b
++})
++
++func Get() *alone.Brain { return get() }
++
++// native picks the actions that a phrase could be for. A recipe's own words, such as "how much",
++// only count while one is being cooked.
++func native(text string) []string {
++	names := []string{"stopwatch"}
++	_, cooking := recipes.Get().Session()
++	if cooking || strings.Contains(text, "recipe") || strings.HasPrefix(text, "let's cook ") ||
++		strings.HasPrefix(text, "start cooking ") {
++		names = append(names, mealie.ActionName)
++	}
++	return names
++}
++
++func stop() bool {
++	if alarm.Get().Stop() || timer.Get().Stop() {
++		return true
++	}
++	if playing, _ := media.Get().Playing(); playing {
++		slog.Debug("pausing for a stop said here")
++		media.Get().Pause()
++		return true
++	}
++	return false
++}
+diff --git a/internal/feature/gui/gui.go b/internal/feature/gui/gui.go
+index d1a7cb0..4d3708a 100644
+--- a/internal/feature/gui/gui.go
++++ b/internal/feature/gui/gui.go
+@@ -1,6 +1,8 @@
+ package gui
+ 
+ import (
++	"context"
++	"log/slog"
+ 	"sync"
+ 	"time"
+ 
+@@ -29,12 +31,14 @@ import (
+ 	sharedsettings "github.com/ygelfand/libcountertop/pkg/display/settings"
+ 	"github.com/ygelfand/libcountertop/pkg/display/shell"
+ 	"github.com/ygelfand/libcountertop/pkg/display/shopping"
++	"github.com/ygelfand/libcountertop/pkg/display/stopwatchapp"
+ 	"github.com/ygelfand/libcountertop/pkg/display/syncview"
+ 	"github.com/ygelfand/libcountertop/pkg/display/thermostatview"
+ 	"github.com/ygelfand/libcountertop/pkg/display/timerapp"
+ 	"github.com/ygelfand/libcountertop/pkg/display/tuner"
+ 	"github.com/ygelfand/libcountertop/pkg/display/tvapp"
+ 	"github.com/ygelfand/libcountertop/pkg/display/twitchapp"
++	"github.com/ygelfand/libcountertop/pkg/display/weatherapp"
+ 	"github.com/ygelfand/libcountertop/pkg/display/widgets"
+ 	"github.com/ygelfand/libcountertop/pkg/fetch"
+ 	"github.com/ygelfand/libcountertop/pkg/homeassistant/musicassistant"
+@@ -90,6 +94,7 @@ import (
+ 	"github.com/ygelfand/LANovo/internal/feature/sensors"
+ 	"github.com/ygelfand/LANovo/internal/feature/settings"
+ 	featureshell "github.com/ygelfand/LANovo/internal/feature/shell"
++	"github.com/ygelfand/LANovo/internal/feature/stopwatch"
+ 	"github.com/ygelfand/LANovo/internal/feature/tessera"
+ 	"github.com/ygelfand/LANovo/internal/feature/thermostat"
+ 	"github.com/ygelfand/LANovo/internal/feature/timer"
+@@ -166,16 +171,17 @@ var Get = sync.OnceValue(func() *screens.App {
+ 		UI:       look,
+ 		Shell:    featureshell.Get(),
+ 		Todo:     todo.Get().Todo,
+-		Gate:     func(w *gogui.Window) gogui.View { return app.Gate(w) },
++		Gate:     unless(todo.Get().Alone, &app),
+ 		Settings: func() *shell.Page { return app.TodoLists() },
+ 	})
+ 	apps.Get().Add(shop.App())
++	apps.Get().Add(shop.TodoApp())
+ 	diary := agenda.New(agenda.Options{
+ 		UI:       look,
+ 		Shell:    featureshell.Get(),
+ 		Calendar: calendar.Get().Calendar,
+ 		Forecast: weather.Get(),
+-		Gate:     func(w *gogui.Window) gogui.View { return app.Gate(w) },
++		Gate:     unless(calendar.Get().Alone, &app),
+ 		TwentyFour: func() bool {
+ 			return config.Get().Screen.Hours == schema.TwentyFourHour
+ 		},
+@@ -222,6 +228,7 @@ var Get = sync.OnceValue(func() *screens.App {
+ 		Kitchen: featurerecipes.Get(),
+ 		Voice:   commands.Get(),
+ 		Redraw:  func() { featureshell.Get().Redraw() },
++		Wake:    func() { idle.Get().Wake() },
+ 	})
+ 	apps.Get().Add(kitchen.App())
+ 	movies := plexapp.New(plexapp.Options{
+@@ -267,18 +274,37 @@ var Get = sync.OnceValue(func() *screens.App {
+ 		Gate:  func(w *gogui.Window) gogui.View { return app.Gate(w) },
+ 	})
+ 	apps.Get().Add(sky.App())
++	outside := weatherapp.New(weatherapp.Options{
++		UI:      look,
++		Shell:   featureshell.Get(),
++		Weather: weather.Get(),
++		Clock24: func() bool { return config.Get().Screen.Hours == schema.TwentyFourHour },
++		Radar:   func() { sky.Open(nil) },
++		Gate:    unless(weather.Get().Alone, &app),
++	})
++	apps.Get().Add(outside.App())
+ 	commands.Get().Listen(sky.Command())
+ 	wake := alarms.New(alarms.Options{
+-		Shell:  featureshell.Get(),
+-		Alarms: alarm.Get(),
+-		Tones:  alerts.Get().Tones,
+-		UI:     look,
++		Shell:    featureshell.Get(),
++		Alarms:   alarm.Get(),
++		Tones:    alerts.Get().Tones,
++		UI:       look,
++		Clock24:  func() bool { return config.Get().Screen.Hours == schema.TwentyFourHour },
++		FirstDay: func() time.Weekday { return config.Get().Calendar.FirstWeekday() },
+ 	})
+ 	apps.Get().Add(wake.App())
+ 	timers := timerapp.New(
+ 		timerapp.Options{UI: look, Shell: featureshell.Get(), Timers: timer.Get()},
+ 	)
+ 	apps.Get().Add(timers.App())
++	lapped := stopwatchapp.New(stopwatchapp.Options{
++		UI:    look,
++		Shell: featureshell.Get(),
++		Watch: stopwatch.Get(),
++		Wake:  func() { idle.Get().Wake() },
++		Again: func(w *gogui.Window, after time.Duration) { app.Again(w, after) },
++	})
++	apps.Get().Add(lapped.App())
+ 	light := dawnview.NewLight(
+ 		featureshell.Get(),
+ 		alarm.Get(),
+@@ -358,6 +384,20 @@ var Get = sync.OnceValue(func() *screens.App {
+ 		Warnings:  nws.Get(),
+ 		Alarms:    alarm.Get(),
+ 		OpenRadar: sky.Open,
++		OpenApp: func(id string) {
++			if err := apps.Get().OpenNamed(id); err != nil {
++				slog.Warn("gui: opening an app", "app", id, "err", err)
++			}
++		},
++		Act: func(action string, data map[string]string) {
++			go func() {
++				ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
++				defer stop()
++				if err := homeassistant.Get().Call(ctx, action, data); err != nil {
++					slog.Warn("gui: running an action", "action", action, "err", err)
++				}
++			}()
++		},
+ 
+ 		WeatherEntities: func() shell.View { return settings.WeatherEntities() },
+ 		Todo:            todo.Get().Todo,
+@@ -430,6 +470,8 @@ var Get = sync.OnceValue(func() *screens.App {
+ 			photosApp.Screen,
+ 			alarmPanel.Screen,
+ 			timers.Screen,
++			lapped.Screen,
++			outside.Screen,
+ 			wake.Screen,
+ 			climate.Screen,
+ 			dashboards.Get().Screens(look),
+@@ -438,3 +480,13 @@ var Get = sync.OnceValue(func() *screens.App {
+ 	})
+ 	return app
+ })
++
++// unless leaves the page open without Home Assistant when it has something kept to show.
++func unless(alone func() bool, app **screens.App) func(*gogui.Window) gogui.View {
++	return func(w *gogui.Window) gogui.View {
++		if !homeassistant.Get().Connected() && alone() {
++			return nil
++		}
++		return (*app).Gate(w)
++	}
++}
+diff --git a/internal/feature/network/network.go b/internal/feature/network/network.go
+index 6bc2c62..02464a1 100644
+--- a/internal/feature/network/network.go
++++ b/internal/feature/network/network.go
+@@ -1,8 +1,10 @@
+ package network
+ 
+ import (
++	"context"
+ 	"sync"
+ 
++	sharedha "github.com/ygelfand/libcountertop/pkg/homeassistant"
+ 	"github.com/ygelfand/libcountertop/pkg/network/policy"
+ 	sharedwifi "github.com/ygelfand/libcountertop/pkg/network/wifi"
+ 	sharedcomponent "github.com/ygelfand/libcountertop/pkg/runtime/component"
+@@ -11,6 +13,7 @@ import (
+ 	"github.com/ygelfand/LANovo/internal/config"
+ 	"github.com/ygelfand/LANovo/internal/feature/dhcp"
+ 	"github.com/ygelfand/LANovo/internal/feature/homeassistant"
++	"github.com/ygelfand/LANovo/internal/hardware/speaker"
+ 	hwwifi "github.com/ygelfand/LANovo/internal/hardware/wifi"
+ )
+ 
+@@ -20,7 +23,8 @@ func init() {
+ 
+ type Network struct {
+ 	*policy.Policy
+-	wifi *sharedwifi.Mover
++	wifi   *sharedwifi.Mover
++	follow *sharedwifi.Follower
+ }
+ 
+ var get = sync.OnceValue(func() *Network {
+@@ -30,9 +34,20 @@ var get = sync.OnceValue(func() *Network {
+ 	}
+ 	n.DownloadThrough(homeassistant.Get().Downloads())
+ 	component.Settings.Add(n.Settings())
++	hwwifi.Get().KeepKnown(n.Following)
++	n.follow = &sharedwifi.Follower{
++		Mover:  n.wifi,
++		Known:  hwwifi.Get().Networks,
++		On:     n.Following,
++		Linked: homeassistant.Get().Connected,
++		Quiet:  func() bool { return !speaker.Get().Sounding() },
++		Near:   (&sharedha.Site{}).Near,
++	}
+ 	return n
+ })
+ 
++func (n *Network) Run(ctx context.Context) error { return n.follow.Run(ctx) }
++
+ func Get() *Network                          { return get() }
+ func (n *Network) Wifi() *sharedwifi.Mover   { return n.wifi }
+ func (n *Network) Restore(cfg config.Config) { n.Policy.Restore(cfg.Network.Verify) }
+diff --git a/internal/feature/product/product.go b/internal/feature/product/product.go
+index fe3de35..42461ca 100644
+--- a/internal/feature/product/product.go
++++ b/internal/feature/product/product.go
+@@ -3,6 +3,7 @@ package product
+ import (
+ 	"sync"
+ 
++	"github.com/ygelfand/libcountertop/pkg/keep"
+ 	sharedproduct "github.com/ygelfand/libcountertop/pkg/runtime/product"
+ 
+ 	"github.com/ygelfand/LANovo/internal/component"
+@@ -13,6 +14,7 @@ import (
+ )
+ 
+ var get = sync.OnceValue(func() sharedproduct.Context {
++	keep.Use(layout.StateDir + "/keep")
+ 	return sharedproduct.Context{
+ 		Name:       layout.Manufacturer,
+ 		Version:    layout.Version,
+diff --git a/internal/feature/settings/screens.go b/internal/feature/settings/screens.go
+index 9bfd25c..db5c840 100644
+--- a/internal/feature/settings/screens.go
++++ b/internal/feature/settings/screens.go
+@@ -108,13 +108,14 @@ func networkPage() *sharedshell.Page {
+ 			MAC:     wifi.Get().MAC(),
+ 			Verify:  config.Get().Network.Verify,
+ 			ViaHome: config.Get().Network.ViaHome,
++			Follow:  config.Get().Network.Follow,
+ 		}
+ 		if l := dhcp.Get().Lease(); l != nil {
+ 			c.Router = l.Router.String()
+ 			c.Renew = l.Renew
+ 		}
+ 		return c
+-	}, network.Get().SetVerify, network.Get().SetViaHome,
++	}, network.Get().SetVerify, network.Get().SetViaHome, network.Get().SetFollow,
+ 		sharedsettings.NewWifiPages(network.Get().Wifi(), shell.Get()), &sharedsettings.WebAccess{
+ 			Admin:       frontend.Get(),
+ 			Certificate: certs.Get(),
+diff --git a/internal/feature/stopwatch/stopwatch.go b/internal/feature/stopwatch/stopwatch.go
+new file mode 100644
+index 0000000..52c11ff
+--- /dev/null
++++ b/internal/feature/stopwatch/stopwatch.go
+@@ -0,0 +1,7 @@
++package stopwatch
++
++import "github.com/ygelfand/libcountertop/pkg/display/stopwatchapp"
++
++var watch stopwatchapp.Watch
++
++func Get() *stopwatchapp.Watch { return &watch }
+diff --git a/internal/feature/voice/conversation.go b/internal/feature/voice/conversation.go
+index 357768f..1994692 100644
+--- a/internal/feature/voice/conversation.go
++++ b/internal/feature/voice/conversation.go
+@@ -7,8 +7,10 @@ import (
+ 	sharedwake "github.com/ygelfand/libcountertop/pkg/inference/wake"
+ 	"github.com/ygelfand/libcountertop/pkg/inference/wakeslots"
+ 
++	"github.com/ygelfand/LANovo/internal/component"
+ 	"github.com/ygelfand/LANovo/internal/config"
+ 	"github.com/ygelfand/LANovo/internal/feature/activity"
++	"github.com/ygelfand/LANovo/internal/feature/alone"
+ 	"github.com/ygelfand/LANovo/internal/feature/arbitration"
+ 	"github.com/ygelfand/LANovo/internal/feature/feedback"
+ 	"github.com/ygelfand/LANovo/internal/feature/media"
+@@ -68,6 +70,8 @@ func dependencies() turn.Dependencies {
+ 		Presentation: &turn.Presentation{Settings: config.WakeSection, Shown: &Shown},
+ 		Arbiter:      arbitration.Get(),
+ 		Voices:       voicematch.Get(),
++		Local:        alone.Get(),
++		Unanswered:   func() { component.Reconnect.Emit(struct{}{}) },
+ 	}
+ }
+ 
