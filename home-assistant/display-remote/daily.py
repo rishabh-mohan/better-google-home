@@ -155,7 +155,7 @@ def understand(said, now):
 
 
 def spoken(due, repeat, now):
-    at = due.strftime("%-I %p" if not due.minute else "%-I:%M %p") if not __import__("sys").platform.startswith("win") else due.strftime("%#I %p" if not due.minute else "%#I:%M %p")
+    at = str(due.hour % 12 or 12) + due.strftime(":%M %p" if due.minute else " %p")
     days = (due.date() - now.date()).days
     if repeat:
         return {"daily": "every day", "weekdays": "every weekday", "weekly": "every " + due.strftime("%A")}[repeat] + " at " + at
@@ -190,7 +190,7 @@ if __name__ == "__main__":
         ("remind me in 10 minutes to check the oven", "Check the oven", "2026-12-24 14:20", ""),
         ("remind me to check the oven in an hour and a half", "Check the oven", "2026-12-24 15:40", ""),
         ("remind me to stretch in half an hour", "Stretch", "2026-12-24 14:40", ""),
-        ("remind me to stretch in two and a half hours", "Stretch", None, ""),
+        ("remind me to stretch in two and a half hours", "Stretch", "2026-12-24 16:40", ""),
         ("Remind me to take out the trash tomorrow morning.", "Take out the trash", "2026-12-25 09:00", ""),
         ("Remind me tomorrow at 8 a.m. to take out the trash", "Take out the trash", "2026-12-25 08:00", ""),
         ("remind me tomorrow at 4 to pick up the kids at school", "Pick up the kids at school", "2026-12-25 16:00", ""),
@@ -209,5 +209,5 @@ if __name__ == "__main__":
         ("remind me to call mom today at 9 am", None, None, ""),
     ]:
         got = understand(said, N)
-        ok = (got.get("task"), (got.get("due") or "")[:16], got.get("repeat")) == (task, due, rep) if due else "error" in got or said.endswith("half hours")
+        ok = (got.get("task"), (got.get("due") or "")[:16], got.get("repeat")) == (task, due, rep) if due else "error" in got
         print("ok  " if ok else "FAIL", said, "->", json.dumps(got))

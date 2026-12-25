@@ -14,6 +14,7 @@ from aiohttp import web
 from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 
 import daily
+import hearing
 from music import find_music
 from photos import keep_photos_fresh, photo_routes
 
@@ -124,9 +125,6 @@ async def errors(request, handler):
     except Exception as e:
         print("failed:", request.path, repr(e), flush=True)
         return web.json_response({"error": str(e) or type(e).__name__}, status=502)
-
-
-import hearing
 
 
 async def main():
