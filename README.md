@@ -3,6 +3,28 @@
 A Nest Hub style interface for the Lenovo Smart Display 10. It runs on [LANovo](https://github.com/ygelfand/LANovo)
 and [Home Assistant](https://www.home-assistant.io/), and the basics keep working when Home Assistant is off.
 
+![The home page, with weather, calendar and to-do cards](images/after-home.jpg)
+
+## Before and after
+
+The same display with LANovo's default look and with this one.
+
+| | LANovo's default look | Better Google Home |
+|---|---|---|
+| Home | ![Default home: a clock over a photo with a side bar](images/before-home.jpg) | ![New home: tabs and cards](images/after-home.jpg) |
+| Photo clock | ![Default photo clock in a box](images/before-photos.jpg) | ![New photo clock along the bottom edge](images/after-photos.jpg) |
+| New alarm | ![Default alarm dial](images/before-alarm.jpg) | ![New alarm scroll wheels](images/after-alarm.jpg) |
+
+## More screens
+
+| | |
+|---|---|
+| ![Quick bar with apps and sliders](images/quick-bar.jpg) Swipe up for apps, brightness and volume | ![Weather with an hourly forecast](images/weather.jpg) Weather |
+| ![Timer scroll wheels](images/timer.jpg) Custom timer | ![Stopwatch](images/stopwatch.jpg) Stopwatch |
+
+Everything shown is sample data. The photo is a public-domain picture of
+[Olympic National Park](https://commons.wikimedia.org/wiki/File:Olympic_National_Park_%2822476957334%29.jpg).
+
 All the hard parts, including getting off the original firmware, are the work of
 [ygelfand](https://github.com/ygelfand): LANovo and its library
 [libcountertop](https://github.com/ygelfand/libcountertop). This repo adds a redesigned
