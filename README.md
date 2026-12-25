@@ -1,9 +1,37 @@
 # Better Google Home
 
-A Nest Hub style interface for the Lenovo Smart Display 10. It runs on [LANovo](https://github.com/ygelfand/LANovo)
-and [Home Assistant](https://www.home-assistant.io/), and the basics keep working when Home Assistant is off.
+Brings the old Google Home experience back to a Lenovo Smart Display 10, without depending on Google Assistant.
+
+Moving the display to [LANovo](https://github.com/ygelfand/LANovo) and
+[Home Assistant](https://www.home-assistant.io/) frees it from its original software, but you give up much of what made
+it a good kitchen display: the home screen, the cookbook, "Hey Google, remind me", asking for a video. This project
+puts those back, and keeps the basics working when Home Assistant is off.
 
 ![The home page, with weather, calendar and to-do cards](images/after-home.jpg)
+
+## What's back
+
+| What you used to do | How it works now |
+|---|---|
+| Glance at the home screen | Tabbed pages with weather, calendar, to-do and news cards, and a swipe-up bar for apps and volume |
+| Use it as a photo frame | Your Google Photos albums through LANovo, or Google's own ambient photos, with the clock along the bottom |
+| "Hey Google, set a timer" | Timers, alarms and a stopwatch by voice or touch, with scroll wheels to set them |
+| "Remind me to call mom at 5" | Reminders that ring and are read out, including repeating ones |
+| "Good morning" and "What's the news?" | A spoken briefing with weather, calendar, reminders and to-dos, and NPR headlines |
+| "Show me pasta recipes" | A cookbook with step-by-step cooking, kept in [Mealie](https://mealie.io/), and web search for new recipes |
+| "Show me cooking videos" | YouTube results on the screen |
+| "Play some jazz" | YouTube Music without an account, in a player with a song list |
+| Check the weather, calendar or lists | Full-screen Weather and To-do apps, and LANovo's calendar |
+| Ask it anything | Home Assistant's voice assistant with a model you choose, plus private web search |
+
+Everything here runs on my display, but not every piece is in this repo yet. The voice phrases for YouTube, music, weather
+and the calendar are still only in my Home Assistant, so for now you would write those yourself. The programs they call are
+included.
+
+**Better than before:** timers, lists, calendar, weather, recipes and basic voice still work when Home Assistant is off,
+and the display finds Home Assistant again if it moves to another saved Wi-Fi network.
+
+**Not back:** commute times, telling voices apart, broadcasting to other speakers, and a page for smart home devices.
 
 ## Before and after
 
@@ -25,6 +53,18 @@ The same display with LANovo's default look and with this one.
 Everything shown is sample data. The photo is a public-domain picture of
 [Olympic National Park](https://commons.wikimedia.org/wiki/File:Olympic_National_Park_%2822476957334%29.jpg).
 
+## What's in here
+
+- `patches/`: the changes to LANovo, which hold the interface, the apps and everything that works offline
+- `home-assistant/display-remote`: a local app for YouTube and YouTube Music search, news, reminders, ambient photos,
+  and removing a misheard wake word
+- `home-assistant/searxng`: a local app for private web search
+- `home-assistant/config`: scripts and automations for reminders, news, the morning briefing and recipes
+- `pc-wifi/`: for a Windows PC that runs Home Assistant in Hyper-V, keeps it on whichever network the PC is on
+- `tools/`: small Python helpers for the Home Assistant API
+
+## Credit
+
 All the hard parts, including getting off the original firmware, are the work of
 [ygelfand](https://github.com/ygelfand): LANovo and its library
 [libcountertop](https://github.com/ygelfand/libcountertop). This repo adds a redesigned
@@ -32,28 +72,6 @@ interface and extra features on top.
 
 It is one person's setup, shared as it is. It has run on one display. It is not made or supported by Google, Lenovo,
 Home Assistant or LANovo; please don't report problems with it to them.
-
-## What it adds
-
-On the display (`patches/`):
-
-- A "Google Home" clock face with tabbed home pages, a quick bar, a photo clock and a matching player
-- Stopwatch, Weather and To-do apps, and scroll wheels for alarms and timers
-- Keeps working when Home Assistant is off: timers, lists, calendar, weather, recipes and basic voice
-- Finds and saves recipes from the web by itself
-- Follows Home Assistant when it moves to another saved Wi-Fi network
-
-In Home Assistant (`home-assistant/`):
-
-- `display-remote`: a local app for YouTube and YouTube Music search, news, reminders, ambient photos, and removing a
-  misheard wake word
-- `searxng`: a local app for private web search
-- `config`: scripts and automations for reminders, news, a morning briefing and recipes
-
-On a Windows PC that runs Home Assistant in Hyper-V:
-
-- `pc-wifi`: keeps the virtual machine on whichever network the PC is on
-- `tools`: small Python helpers for the Home Assistant API
 
 ## Using it
 
