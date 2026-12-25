@@ -1,13 +1,12 @@
 # Better Google Home
 
-A Nest Hub style interface for the Lenovo Smart Display 10, without Google's software on it. It runs on
-[LANovo](https://github.com/ygelfand/LANovo) and [Home Assistant](https://www.home-assistant.io/), and keeps working
-when Home Assistant is off.
+A Nest Hub style interface for the Lenovo Smart Display 10. It runs on [LANovo](https://github.com/ygelfand/LANovo)
+and [Home Assistant](https://www.home-assistant.io/), and the basics keep working when Home Assistant is off.
 
 All the hard parts, including getting off the original firmware, are the work of
 [ygelfand](https://github.com/ygelfand): LANovo and its library
-[libcountertop](https://github.com/ygelfand/libcountertop). This repo adds a
-redesigned interface and extra features on top.
+[libcountertop](https://github.com/ygelfand/libcountertop). This repo adds a redesigned
+interface and extra features on top.
 
 It is one person's setup, shared as it is. It has run on one display. It is not made or supported by Google, Lenovo,
 Home Assistant or LANovo; please don't report problems with it to them.
